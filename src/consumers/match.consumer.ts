@@ -5,7 +5,9 @@ import { Match, MatchStatus } from '../entities/match.entity';
 
 @Injectable()
 export class MatchConsumer {
-  constructor(@InjectRepository(Match) private readonly matchRepo: Repository<Match>) {}
+  constructor(
+    @InjectRepository(Match) private readonly matchRepo: Repository<Match>,
+  ) {}
 
   async handle(payload: any) {
     const roles = payload.roles || [];
@@ -30,6 +32,32 @@ export class MatchConsumer {
     if (!roles.includes('ADMIN') && userId) {
       where.requesterId = userId;
     }
-    return this.matchRepo.find({ where });
+    
+    const matches = await this.matchRepo.find({ where });
+    
+    // Get user details for each match by querying the users table directly
+    const userIds = [...new Set(matches.flatMap(m => [m.requesterId, m.targetId]).filter(Boolean))];
+    
+    let users: any[] = [];
+    if (userIds.length > 0) {
+      users = await this.matchRepo.query(
+        `SELECT id, name, email FROM users WHERE id = ANY($1)`,
+        [userIds]
+      );
+    }
+    
+    const userMap: Record<string, any> = {};
+    users.forEach(u => { userMap[u.id] = u; });
+
+    return matches.map(m => ({
+      id: m.id,
+      requesterId: m.requesterId,
+      targetId: m.targetId,
+      status: m.status,
+      createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
+      requester: userMap[m.requesterId] || null,
+      target: userMap[m.targetId] || null,
+    }));
   }
 }
